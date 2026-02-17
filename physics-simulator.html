@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Repulsive Charges Simulator</title>
+    <style>
+      :root {
+        --bg: #0c0e12;
+        --fg: #e7e9ee;
+        --accent: #ffb347;
+        --accent2: #9ad5ff;
+        --grid: rgba(255, 255, 255, 0.05);
+      }
+      html, body {
+        height: 100%;
+      }
+      body {
+        margin: 0;
+        background: radial-gradient(1200px 800px at 10% 10%, #14203b, var(--bg));
+        color: var(--fg);
+        font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+        display: grid;
+        place-items: center;
+      }
+      .wrap {
+        width: min(900px, 92vw);
+      }
+      h1 {
+        font-size: clamp(20px, 3.4vw, 32px);
+        margin: 0 0 8px 0;
+        letter-spacing: 0.3px;
+      }
+      p {
+        margin: 0 0 14px 0;
+        opacity: 0.8;
+        font-size: 14px;
+      }
+      canvas {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 14px;
+        box-shadow: 0 20px 60px rgba(0,0,0,0.45);
+      }
+      .bar {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 13px;
+        margin: 10px 2px 0 2px;
+      }
+      .chip {
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(255,255,255,0.12);
+        background: rgba(255,255,255,0.04);
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      button.chip {
+        cursor: pointer;
+        color: var(--fg);
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .controls {
+        margin-top: 10px;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+        font-size: 12px;
+      }
+      .controls label {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(255,255,255,0.12);
+        background: rgba(255,255,255,0.04);
+      }
+      .controls input[type="range"] {
+        width: 60%;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Two Repulsive Charges</h1>
+      <p>Coulomb + Newton + semi-implicit Euler. Drag charges, click empty space to reset. Use Probe to read voltage.</p>
+      <canvas id="sim" width="960" height="540"></canvas>
+      <div class="bar">
+        <div class="chip"><span class="dot" style="background: var(--accent)"></span> Charge A</div>
+        <div class="chip"><span class="dot" id="chargeBDot" style="background: var(--accent2)"></span> Charge B</div>
+        <div class="chip" id="energy">E = 0.00</div>
+        <div class="chip" id="probeReadout">V = --</div>
+        <button class="chip" id="pauseBtn">Pause</button>
+        <button class="chip" id="polarityBtn">Repulsion</button>
+        <button class="chip" id="probeBtn">Probe</button>
+      </div>
+      <div class="controls">
+        <label>k <input id="kSlider" type="range" min="200" max="2000" step="50" value="1000" /></label>
+        <label>eps <input id="epsSlider" type="range" min="2" max="12" step="1" value="5" /></label>
+        <label>damping <input id="dampSlider" type="range" min="0.98" max="1" step="0.001" value="0.999" /></label>
+        <label>field <input id="fieldToggle" type="checkbox" checked /></label>
+        <label>equipot <input id="equipToggle" type="checkbox" checked /></label>
+      </div>
+    </div>
+
+    <script>
+      const canvas = document.getElementById("sim");
+      const ctx = canvas.getContext("2d");
+      const energyEl = document.getElementById("energy");
+      const probeReadout = document.getElementById("probeReadout");
+      const chargeBDot = document.getElementById("chargeBDot");
+      const pauseBtn = document.getElementById("pauseBtn");
+      const polarityBtn = document.getElementById("polarityBtn");
+      const probeBtn = document.getElementById("probeBtn");
+      const kSlider = document.getElementById("kSlider");
+      const epsSlider = document.getElementById("epsSlider");
+      const dampSlider = document.getElementById("dampSlider");
+      const fieldToggle = document.getElementById("fieldToggle");
+      const equipToggle = document.getElementById("equipToggle");
+
+      const settings = {
+        dt: 1 / 240,
+        k: 1000,
+        eps: 5,
+        damping: 0.999,
+        bounds: "bounce",
+      };
+
+      const p1 = {
+        pos: { x: 280, y: 270 },
+        vel: { x: 0, y: 0 },
+        mass: 1,
+        charge: 1,
+        radius: 12,
+        color: "#ffb347",
+      };
+
+      const p2 = {
+        pos: { x: 680, y: 270 },
+        vel: { x: 0, y: 0 },
+        mass: 1,
+        charge: 1,
+        radius: 12,
+        color: "#9ad5ff",
+      };
+
+      function reset() {
+        p1.pos.x = 280;
+        p1.pos.y = 270;
+        p1.vel.x = 0;
+        p1.vel.y = 0;
+        p2.pos.x = 680;
+        p2.pos.y = 270;
+        p2.vel.x = 0;
+        p2.vel.y = 0;
+      }
+
+      function handleBounce(p) {
+        if (p.pos.x - p.radius < 0) {
+          p.pos.x = p.radius;
+          p.vel.x *= -1;
+        }
+        if (p.pos.x + p.radius > canvas.width) {
+          p.pos.x = canvas.width - p.radius;
+          p.vel.x *= -1;
+        }
+        if (p.pos.y - p.radius < 0) {
+          p.pos.y = p.radius;
+          p.vel.y *= -1;
+        }
+        if (p.pos.y + p.radius > canvas.height) {
+          p.pos.y = canvas.height - p.radius;
+          p.vel.y *= -1;
+        }
+      }
+
+      function step(dt) {
+        const rx = p1.pos.x - p2.pos.x;
+        const ry = p1.pos.y - p2.pos.y;
+        const dist2 = rx * rx + ry * ry + settings.eps * settings.eps;
+        const dist = Math.sqrt(dist2);
+        const rHatX = rx / dist;
+        const rHatY = ry / dist;
+
+        const fMag = settings.k * (p1.charge * p2.charge) / dist2;
+        const fx = fMag * rHatX;
+        const fy = fMag * rHatY;
+
+        const a1x = fx / p1.mass;
+        const a1y = fy / p1.mass;
+        const a2x = -fx / p2.mass;
+        const a2y = -fy / p2.mass;
+
+        p1.vel.x = (p1.vel.x + a1x * dt) * settings.damping;
+        p1.vel.y = (p1.vel.y + a1y * dt) * settings.damping;
+        p2.vel.x = (p2.vel.x + a2x * dt) * settings.damping;
+        p2.vel.y = (p2.vel.y + a2y * dt) * settings.damping;
+
+        p1.pos.x += p1.vel.x * dt;
+        p1.pos.y += p1.vel.y * dt;
+        p2.pos.x += p2.vel.x * dt;
+        p2.pos.y += p2.vel.y * dt;
+
+        if (settings.bounds === "bounce") {
+          handleBounce(p1);
+          handleBounce(p2);
+        }
+      }
+
+      function drawGrid() {
+        ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--grid");
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= canvas.width; x += 40) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= canvas.height; y += 40) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvas.width, y);
+          ctx.stroke();
+        }
+      }
+
+      function drawParticle(p) {
+        ctx.beginPath();
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 18;
+        ctx.arc(p.pos.x, p.pos.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#0c0e12";
+        ctx.font = "bold 12px \"IBM Plex Sans\", sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(p.charge > 0 ? "+" : "-", p.pos.x, p.pos.y + 0.5);
+      }
+
+      function fieldAt(x, y) {
+        const r1x = x - p1.pos.x;
+        const r1y = y - p1.pos.y;
+        const r2x = x - p2.pos.x;
+        const r2y = y - p2.pos.y;
+        const d1 = Math.sqrt(r1x * r1x + r1y * r1y + settings.eps * settings.eps);
+        const d2 = Math.sqrt(r2x * r2x + r2y * r2y + settings.eps * settings.eps);
+        const f1 = settings.k * p1.charge / (d1 * d1 * d1);
+        const f2 = settings.k * p2.charge / (d2 * d2 * d2);
+        return {
+          x: f1 * r1x + f2 * r2x,
+          y: f1 * r1y + f2 * r2y,
+        };
+      }
+
+      function potentialAt(x, y) {
+        const r1x = x - p1.pos.x;
+        const r1y = y - p1.pos.y;
+        const r2x = x - p2.pos.x;
+        const r2y = y - p2.pos.y;
+        const d1 = Math.sqrt(r1x * r1x + r1y * r1y + settings.eps * settings.eps);
+        const d2 = Math.sqrt(r2x * r2x + r2y * r2y + settings.eps * settings.eps);
+        return settings.k * (p1.charge / d1 + p2.charge / d2);
+      }
+
+      function drawFieldLines() {
+        if (!fieldToggle.checked) return;
+        const seedsPer = 14;
+        const step = 8;
+        const maxSteps = 120;
+        const maxLen = 900;
+
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(255,255,255,0.2)";
+        ctx.beginPath();
+
+        function drawArrow(x, y, dx, dy) {
+          const mag = Math.hypot(dx, dy) + 1e-6;
+          const ux = dx / mag;
+          const uy = dy / mag;
+          const size = 6;
+          const leftX = x - ux * size - uy * (size * 0.6);
+          const leftY = y - uy * size + ux * (size * 0.6);
+          const rightX = x - ux * size + uy * (size * 0.6);
+          const rightY = y - uy * size - ux * (size * 0.6);
+          ctx.moveTo(x, y);
+          ctx.lineTo(leftX, leftY);
+          ctx.moveTo(x, y);
+          ctx.lineTo(rightX, rightY);
+        }
+
+        function traceFrom(x0, y0, dir) {
+          let x = x0;
+          let y = y0;
+          let len = 0;
+          ctx.moveTo(x, y);
+          let lastDx = 0;
+          let lastDy = 0;
+          for (let i = 0; i < maxSteps; i += 1) {
+            const f = fieldAt(x, y);
+            const mag = Math.hypot(f.x, f.y) + 1e-6;
+            const dx = (f.x / mag) * step * dir;
+            const dy = (f.y / mag) * step * dir;
+            x += dx;
+            y += dy;
+            len += Math.hypot(dx, dy);
+            ctx.lineTo(x, y);
+            lastDx = dx;
+            lastDy = dy;
+            if (x < 0 || x > canvas.width || y < 0 || y > canvas.height) break;
+            if (len > maxLen) break;
+            const d1 = Math.hypot(x - p1.pos.x, y - p1.pos.y);
+            const d2 = Math.hypot(x - p2.pos.x, y - p2.pos.y);
+            if (d1 < p1.radius * 0.8 || d2 < p2.radius * 0.8) break;
+          }
+          if (len > 40) {
+            drawArrow(x, y, lastDx, lastDy);
+          }
+        }
+
+        function seedAround(p) {
+          const r = p.radius * 1.6;
+          for (let i = 0; i < seedsPer; i += 1) {
+            const a = (i / seedsPer) * Math.PI * 2;
+            const x = p.pos.x + Math.cos(a) * r;
+            const y = p.pos.y + Math.sin(a) * r;
+            traceFrom(x, y, 1);
+            traceFrom(x, y, -1);
+          }
+        }
+
+        seedAround(p1);
+        seedAround(p2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFieldArrows() {
+        if (!fieldToggle.checked) return;
+        const step = 60;
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let y = step / 2; y < canvas.height; y += step) {
+          for (let x = step / 2; x < canvas.width; x += step) {
+            const f = fieldAt(x, y);
+            const mag = Math.hypot(f.x, f.y) + 1e-6;
+            const ux = f.x / mag;
+            const uy = f.y / mag;
+            const len = 14;
+            const x2 = x + ux * len;
+            const y2 = y + uy * len;
+            ctx.moveTo(x, y);
+            ctx.lineTo(x2, y2);
+            const leftX = x2 - ux * 6 - uy * 4;
+            const leftY = y2 - uy * 6 + ux * 4;
+            const rightX = x2 - ux * 6 + uy * 4;
+            const rightY = y2 - uy * 6 - ux * 4;
+            ctx.moveTo(x2, y2);
+            ctx.lineTo(leftX, leftY);
+            ctx.moveTo(x2, y2);
+            ctx.lineTo(rightX, rightY);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawEquipotentials() {
+        if (!equipToggle.checked) return;
+        const step = 30;
+        const cols = Math.ceil(canvas.width / step) + 1;
+        const rows = Math.ceil(canvas.height / step) + 1;
+        const values = new Array(rows);
+
+        for (let y = 0; y < rows; y += 1) {
+          values[y] = new Array(cols);
+          for (let x = 0; x < cols; x += 1) {
+            const v = potentialAt(x * step, y * step);
+            const cap = 900;
+            values[y][x] = Math.max(-cap, Math.min(cap, v));
+          }
+        }
+
+        const levels = [-500, -300, -200, -120, -60, 60, 120, 200, 300, 500];
+        const cases = {
+          1: [[3, 0]],
+          2: [[0, 1]],
+          3: [[3, 1]],
+          4: [[1, 2]],
+          5: [[3, 2], [0, 1]],
+          6: [[0, 2]],
+          7: [[3, 2]],
+          8: [[2, 3]],
+          9: [[0, 2]],
+          10: [[0, 3], [1, 2]],
+          11: [[1, 2]],
+          12: [[1, 3]],
+          13: [[0, 1]],
+          14: [[3, 0]],
+        };
+
+        function interp(a, b, t) {
+          return a + (b - a) * t;
+        }
+
+        function edgePoint(edge, x0, y0, v00, v10, v11, v01, level) {
+          const x1 = x0 + step;
+          const y1 = y0 + step;
+          switch (edge) {
+            case 0: {
+              const t = (level - v00) / (v10 - v00 + 1e-6);
+              return { x: interp(x0, x1, t), y: y0 };
+            }
+            case 1: {
+              const t = (level - v10) / (v11 - v10 + 1e-6);
+              return { x: x1, y: interp(y0, y1, t) };
+            }
+            case 2: {
+              const t = (level - v01) / (v11 - v01 + 1e-6);
+              return { x: interp(x0, x1, t), y: y1 };
+            }
+            case 3: {
+              const t = (level - v00) / (v01 - v00 + 1e-6);
+              return { x: x0, y: interp(y0, y1, t) };
+            }
+            default:
+              return { x: x0, y: y0 };
+          }
+        }
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(154,213,255,0.28)";
+        ctx.lineWidth = 1;
+
+        for (const level of levels) {
+          ctx.beginPath();
+          for (let y = 0; y < rows - 1; y += 1) {
+            for (let x = 0; x < cols - 1; x += 1) {
+              const v00 = values[y][x];
+              const v10 = values[y][x + 1];
+              const v11 = values[y + 1][x + 1];
+              const v01 = values[y + 1][x];
+
+              let mask = 0;
+              if (v00 > level) mask |= 1;
+              if (v10 > level) mask |= 2;
+              if (v11 > level) mask |= 4;
+              if (v01 > level) mask |= 8;
+              if (mask === 0 || mask === 15) continue;
+              const segments = cases[mask];
+              if (!segments) continue;
+
+              const x0 = x * step;
+              const y0 = y * step;
+              for (const [e1, e2] of segments) {
+                const pA = edgePoint(e1, x0, y0, v00, v10, v11, v01, level);
+                const pB = edgePoint(e2, x0, y0, v00, v10, v11, v01, level);
+                ctx.moveTo(pA.x, pA.y);
+                ctx.lineTo(pB.x, pB.y);
+              }
+            }
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function computeEnergy() {
+        const rx = p2.pos.x - p1.pos.x;
+        const ry = p2.pos.y - p1.pos.y;
+        const dist = Math.sqrt(rx * rx + ry * ry + settings.eps * settings.eps);
+        const ke1 = 0.5 * p1.mass * (p1.vel.x ** 2 + p1.vel.y ** 2);
+        const ke2 = 0.5 * p2.mass * (p2.vel.x ** 2 + p2.vel.y ** 2);
+        const pe = settings.k * (p1.charge * p2.charge) / dist;
+        return ke1 + ke2 + pe;
+      }
+
+      function drawProbe() {
+        if (!probePoint) return;
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(probePoint.x, probePoint.y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(probePoint.x - 10, probePoint.y);
+        ctx.lineTo(probePoint.x + 10, probePoint.y);
+        ctx.moveTo(probePoint.x, probePoint.y - 10);
+        ctx.lineTo(probePoint.x, probePoint.y + 10);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function setPolarity(repulsive) {
+        p1.charge = 1;
+        p2.charge = repulsive ? 1 : -1;
+        p2.color = repulsive ? "#9ad5ff" : "#ff6b6b";
+        chargeBDot.style.background = p2.color;
+        polarityBtn.textContent = repulsive ? "Repulsion" : "Attraction";
+      }
+
+      let last = performance.now();
+      let acc = 0;
+      let paused = false;
+      let dragging = null;
+      let probeMode = false;
+      let probePoint = null;
+
+      function loop(now) {
+        const dtSec = (now - last) / 1000;
+        last = now;
+        acc += dtSec;
+
+        if (!paused) {
+          while (acc >= settings.dt) {
+            step(settings.dt);
+            acc -= settings.dt;
+          }
+        }
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawGrid();
+        drawEquipotentials();
+        drawFieldLines();
+        drawFieldArrows();
+        drawParticle(p1);
+        drawParticle(p2);
+        drawProbe();
+
+        const energy = computeEnergy();
+        energyEl.textContent = `E = ${energy.toFixed(2)}`;
+        if (probePoint) {
+          const v = potentialAt(probePoint.x, probePoint.y);
+          probeReadout.textContent = `V = ${v.toFixed(2)}`;
+        } else {
+          probeReadout.textContent = "V = --";
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      function pointerToCanvas(e) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+          x: (e.clientX - rect.left) * scaleX,
+          y: (e.clientY - rect.top) * scaleY,
+        };
+      }
+
+      function hitTest(p, x, y) {
+        const dx = p.pos.x - x;
+        const dy = p.pos.y - y;
+        return dx * dx + dy * dy <= (p.radius + 6) ** 2;
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        const { x, y } = pointerToCanvas(e);
+        if (hitTest(p1, x, y)) dragging = p1;
+        else if (hitTest(p2, x, y)) dragging = p2;
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const { x, y } = pointerToCanvas(e);
+        dragging.pos.x = x;
+        dragging.pos.y = y;
+        dragging.vel.x = 0;
+        dragging.vel.y = 0;
+      });
+
+      canvas.addEventListener("pointerup", () => {
+        dragging = null;
+      });
+
+      canvas.addEventListener("click", (e) => {
+        const { x, y } = pointerToCanvas(e);
+        if (probeMode) {
+          probePoint = { x, y };
+          probeMode = false;
+          probeBtn.textContent = "Probe";
+          return;
+        }
+        if (!hitTest(p1, x, y) && !hitTest(p2, x, y)) reset();
+      });
+
+      pauseBtn.addEventListener("click", () => {
+        paused = !paused;
+        pauseBtn.textContent = paused ? "Resume" : "Pause";
+      });
+
+      polarityBtn.addEventListener("click", () => {
+        const repulsive = p2.charge > 0;
+        setPolarity(!repulsive);
+      });
+
+      probeBtn.addEventListener("click", () => {
+        probeMode = !probeMode;
+        probeBtn.textContent = probeMode ? "Click a point" : "Probe";
+      });
+
+      kSlider.addEventListener("input", () => {
+        settings.k = Number(kSlider.value);
+      });
+
+      epsSlider.addEventListener("input", () => {
+        settings.eps = Number(epsSlider.value);
+      });
+
+      dampSlider.addEventListener("input", () => {
+        settings.damping = Number(dampSlider.value);
+      });
+
+      setPolarity(true);
+      reset();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>

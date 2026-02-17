@@ -1,0 +1,158 @@
+PHYSICS SIMULATOR: TWO REPULSIVE CHARGES
+INSTRUCTIONS AND CORE LOGIC
+
+GOAL
+Build a simple 2D physics simulator that models two electric charges repelling each other using Coulomb’s Law and Newton’s Laws of Motion.
+
+PHYSICAL MODEL
+
+Each charge is treated as a point particle with:
+
+Position (x, y)
+
+Velocity (vx, vy)
+
+Mass m
+
+Charge q
+
+Only electrostatic forces act on the particles.
+
+PHYSICS EQUATIONS
+
+Coulomb’s Law (vector form):
+
+Let
+r = r2 - r1
+d = |r|
+r_hat = r / d
+
+Force magnitude:
+F = k * (q1 * q2) / d^2
+
+Force vector on particle 1:
+F1 = k * (q1 * q2) / (d^2 + eps^2) * r_hat
+
+Force on particle 2:
+F2 = -F1
+
+Newton’s Second Law:
+a1 = F1 / m1
+a2 = F2 / m2
+
+The softening constant eps prevents infinite forces at very small distances.
+
+NUMERICAL INTEGRATION
+
+Use semi-implicit Euler integration.
+
+For each particle:
+velocity = velocity + acceleration * dt
+position = position + velocity * dt
+
+DATA STRUCTURES
+
+Each particle should store:
+
+position: (x, y)
+
+velocity: (vx, vy)
+
+mass
+
+charge
+
+Optional:
+
+radius (for drawing)
+
+color
+
+SIMULATION LOOP (CORE ALGORITHM)
+
+Repeat every timestep:
+
+Compute displacement vector
+r = p2.pos - p1.pos
+
+Compute distance
+dist2 = dot(r, r) + eps^2
+dist = sqrt(dist2)
+r_hat = r / dist
+
+Compute Coulomb force
+F_mag = k * (p1.charge * p2.charge) / dist2
+F = F_mag * r_hat
+
+Compute accelerations
+a1 = F / p1.mass
+a2 = -F / p2.mass
+
+Integrate motion
+p1.vel += a1 * dt
+p2.vel += a2 * dt
+
+p1.pos += p1.vel * dt
+p2.pos += p2.vel * dt
+
+Handle boundaries (bounce, wrap, or clamp)
+
+Render particles
+
+STABILITY SETTINGS (IMPORTANT)
+
+Recommended values:
+
+dt = 1/240
+
+k = 1000 (scaled, not real SI units)
+
+eps = 2 to 10 (depending on visual scale)
+
+mass = 1
+
+charge = +1 and +1 (repulsion)
+
+Optional damping:
+velocity = velocity * 0.999
+
+MINIMAL PSEUDOCODE
+
+initialize p1, p2
+k = 1000
+eps = 5
+dt = 1/240
+
+while running:
+r = p2.pos - p1.pos
+dist2 = dot(r, r) + eps*eps
+dist = sqrt(dist2)
+r_hat = r / dist
+
+F_mag = k * (p1.charge * p2.charge) / dist2
+F = F_mag * r_hat
+
+a1 =  F / p1.mass
+a2 = -F / p2.mass
+
+p1.vel += a1 * dt
+p2.vel += a2 * dt
+
+p1.pos += p1.vel * dt
+p2.pos += p2.vel * dt
+
+handle_boundaries(p1)
+handle_boundaries(p2)
+
+render(p1, p2)
+OPTIONAL EXTENSIONS
+
+Toggle attraction/repulsion by flipping charge sign
+
+Add trails to visualize motion
+
+Add a third charge
+
+Display kinetic and potential energy
+
+Allow mouse interaction to move charges
